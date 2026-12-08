@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">Sony FTP Retouch</string>
+    <string name="subtitle_station">Trạm nhận &amp; xử lý ảnh Sony A7 IV</string>
+    <string name="ftp_server_title">Trạm FTP Server</string>
+    <string name="ftp_status_running">ĐANG CHẠY</string>
+    <string name="ftp_status_stopped">ĐÃ DỪNG</string>
+    <string name="ftp_open_hotspot">Mở cài đặt Hotspot</string>
+    <string name="ftp_edit_config">Chỉnh cổng &amp; tài khoản</string>
+    <string name="ftp_copy_info">Sao chép thông số</string>
+    <string name="ftp_hotspot_active">Hotspot đang hoạt động</string>
+    <string name="ftp_hotspot_inactive">Chưa phát hiện Hotspot (Kiểm tra Wi-Fi/Hotspot)</string>
+    <string name="drive_title">Google Drive đích</string>
+    <string name="drive_sign_in">Đăng nhập Google Drive</string>
+    <string name="drive_sign_out">Đăng xuất</string>
+    <string name="drive_change_folder">Đổi thư mục</string>
+    <string name="drive_no_folder">Chưa chọn thư mục (Mặc định: Root)</string>
+    <string name="retouch_title">Thông số Retouch (On-device)</string>
+    <string name="retouch_skin_label">Làm mịn da &amp; giữ chi tiết</string>
+    <string name="retouch_awb_label">Auto White Balance (Cân bằng trắng)</string>
+    <string name="retouch_awb_desc">Cân chỉnh nhiệt độ màu &amp; tương phản nhẹ, giữ màu da tự nhiên</string>
+    <string name="retouch_blemish_label">Nhặt mụn &amp; khuyết điểm nhẹ</string>
+    <string name="retouch_blemish_desc">Tự động làm mờ đốm mụn trong vùng da mặt ML Kit</string>
+    <string name="retouch_delay_label">Độ trễ an toàn trước xử lý (giây)</string>
+    <string name="queue_title">Hàng đợi &amp; Nhật ký trực tiếp</string>
+    <string name="queue_empty_title">Sẵn sàng nhận ảnh từ Sony A7 IV</string>
+    <string name="queue_empty_desc">Bật FTP Server, kết nối máy ảnh vào Hotspot điện thoại và chụp. Hoặc chọn ảnh thử nghiệm luồng xử lý ngay.</string>
+    <string name="queue_test_photo">Thử bằng ảnh máy</string>
+    <string name="guide_title">Cấu hình nhanh Sony A7 IV</string>
+    <string name="guide_button">HD A7 IV</string>
+    <string name="notif_channel_name">Trạm FTP Sony A7 IV</string>
+    <string name="notif_channel_desc">Duy trì FTP Server chạy ngầm khi tắt màn hình</string>
+</resources>

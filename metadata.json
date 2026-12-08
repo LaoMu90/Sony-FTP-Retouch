@@ -1,0 +1,6 @@
+{
+  "name": "Sony FTP Retouch",
+  "description": "Embedded FTP station for Sony A7 IV cameras with automated on-device portrait retouching, Auto White Balance, and Google Drive upload.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
