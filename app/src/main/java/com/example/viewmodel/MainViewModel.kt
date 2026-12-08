@@ -12,6 +12,7 @@ import com.example.drive.DriveAuthResult
 import com.example.drive.DriveUploadResult
 import com.example.drive.GoogleDriveHelper
 import com.example.model.DriveFolder
+import com.example.model.DriveUploadMode
 import com.example.model.FtpServerConfig
 import com.example.model.LogLevel
 import com.example.model.MainUiState
@@ -46,7 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * ViewModel trung tâm quản lý StateFlow và hàng đợi xử lý tuần tự (Sequential Pipeline):
  * Nhận file từ FtpEventBus -> Đếm ngược an toàn (mặc định 30s) -> Retouch (ML Kit + OpenCV)
- * -> Upload Google Drive REST v3 -> Xác nhận HTTP 200 OK & fileId -> Tự động xóa file cục bộ.
+ * -> Upload Google Drive (OAuth2 hoặc Apps Script Bridge) -> Xác nhận HTTP 200 OK & fileId -> Tự động xóa file cục bộ.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -81,18 +82,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadPersistedSettings() {
         viewModelScope.launch {
             val saved = prefsRepo.settingsFlow.first()
+            val sha1 = GoogleDriveHelper.getAppSigningSha1(appContext)
             _uiState.update { state ->
                 state.copy(
                     ftpConfig = saved.ftpConfig,
                     retouchSettings = saved.retouchSettings,
                     driveState = state.driveState.copy(
+                        uploadMode = saved.driveUploadMode,
                         selectedFolder = saved.selectedDriveFolder,
                         email = saved.lastSignedInEmail,
+                        appsScriptUrl = saved.appsScriptUrl,
+                        appsScriptSecret = saved.appsScriptSecret,
+                        pastedFolderLink = saved.pastedFolderLink,
+                        appSigningSha1 = sha1,
                     ),
                 )
             }
-            // Kiểm tra phiên Google Drive im lặng nếu trước đó đã đăng nhập
-            if (!saved.lastSignedInEmail.isNullOrBlank()) {
+            // Kiểm tra phiên Google Drive im lặng nếu đang dùng OAuth và trước đó đã đăng nhập
+            if (saved.driveUploadMode == DriveUploadMode.OAUTH_GOOGLE_SIGN_IN &&
+                !saved.lastSignedInEmail.isNullOrBlank()
+            ) {
                 attemptSilentDriveRestore()
             }
         }
@@ -191,29 +200,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "[${item.fileName}] Retouch xong (${retouchResult.facesDetected} khuôn mặt, ${retouchResult.elapsedMs}ms).",
         )
 
-        // BƯỚC 3: Upload lên Google Drive REST API v3
-        val selectedFolder = _uiState.value.driveState.selectedFolder
-        val folderDisplay = selectedFolder?.name ?: "Thư mục gốc Drive"
-
-        if (!driveHelper.hasActiveToken()) {
-            markItemFailed(
-                item.id,
-                "Chưa đăng nhập Google Drive. Ảnh đã được giữ an toàn để thử lại sau khi đăng nhập.",
-                canRetry = true,
-            )
-            _uiState.update { it.copy(activeProcessingId = null) }
-            return
-        }
-
-        updateItemStatus(item.id, PhotoTaskStatus.UploadingToDrive(folderDisplay))
-        addLog(LogLevel.INFO, "[${item.fileName}] Đang tải lên Google Drive ($folderDisplay)...")
-
+        // BƯỚC 3: Upload lên Google Drive (OAuth2 REST v3 hoặc Apps Script Web App)
+        val driveState = _uiState.value.driveState
         val uploadName = "${sourceFile.nameWithoutExtension}_retouch.jpg"
-        val uploadResult = driveHelper.uploadJpegFile(
-            jpegFile = retouchResult.outputFile,
-            uploadFileName = uploadName,
-            destinationFolderId = selectedFolder?.id,
-        )
+
+        val uploadResult = when (driveState.uploadMode) {
+            DriveUploadMode.OAUTH_GOOGLE_SIGN_IN -> {
+                val selectedFolder = driveState.selectedFolder
+                val folderDisplay = selectedFolder?.name ?: "Thư mục gốc Drive"
+                if (!driveHelper.hasActiveToken()) {
+                    markItemFailed(
+                        item.id,
+                        "Chưa đăng nhập Google Drive. Ảnh đã được giữ an toàn để thử lại sau.",
+                        canRetry = true,
+                    )
+                    runCatching { retouchResult.outputFile.delete() }
+                    _uiState.update { it.copy(activeProcessingId = null) }
+                    return
+                }
+                updateItemStatus(item.id, PhotoTaskStatus.UploadingToDrive(folderDisplay))
+                addLog(LogLevel.INFO, "[${item.fileName}] Đang tải lên Google Drive ($folderDisplay)...")
+                driveHelper.uploadJpegFile(
+                    jpegFile = retouchResult.outputFile,
+                    uploadFileName = uploadName,
+                    destinationFolderId = selectedFolder?.id,
+                )
+            }
+
+            DriveUploadMode.APPS_SCRIPT_BRIDGE -> {
+                val scriptUrl = driveState.appsScriptUrl.trim()
+                val folderId = GoogleDriveHelper.extractDriveFolderId(driveState.pastedFolderLink)
+                if (!GoogleDriveHelper.isValidAppsScriptUrl(scriptUrl) || folderId == null) {
+                    markItemFailed(
+                        item.id,
+                        "Thiếu URL Apps Script hoặc Link thư mục Drive hợp lệ. Ảnh gốc được giữ nguyên để thử lại.",
+                        canRetry = true,
+                    )
+                    runCatching { retouchResult.outputFile.delete() }
+                    _uiState.update { it.copy(activeProcessingId = null) }
+                    return
+                }
+                updateItemStatus(item.id, PhotoTaskStatus.UploadingToDrive("Apps Script (${folderId.take(8)}…)"))
+                addLog(LogLevel.INFO, "[${item.fileName}] Đang tải lên Drive qua Apps Script...")
+                driveHelper.uploadViaAppsScript(
+                    scriptUrl = scriptUrl,
+                    secret = driveState.appsScriptSecret,
+                    jpegFile = retouchResult.outputFile,
+                    uploadFileName = uploadName,
+                    folderId = folderId,
+                )
+            }
+        }
 
         // BƯỚC 4: Xác thực HTTP 200 OK & fileId rồi mới xóa tự động cả file gốc và file tạm
         when (uploadResult) {
@@ -340,13 +377,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Google Drive OAuth & Folder Management ---
+    // --- Google Drive OAuth, Shared Folder Link & Apps Script Bridge ---
+
+    fun setDriveUploadMode(mode: DriveUploadMode) {
+        _uiState.update {
+            it.copy(
+                driveState = it.driveState.copy(
+                    uploadMode = mode,
+                    errorMessage = null,
+                    isUnregisteredConsoleError = false,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveDriveUploadMode(mode)
+            val label = if (mode == DriveUploadMode.APPS_SCRIPT_BRIDGE) {
+                "Apps Script (Dán link thư mục)"
+            } else {
+                "Google Sign-In OAuth2"
+            }
+            addLog(LogLevel.INFO, "Đã chuyển chế độ tải lên Drive sang: $label")
+        }
+    }
+
+    fun saveAppsScriptConfig(scriptUrl: String, folderLink: String, secret: String) {
+        val trimmedUrl = scriptUrl.trim()
+        val trimmedLink = folderLink.trim()
+        val trimmedSecret = secret.trim()
+        val parsedFolderId = GoogleDriveHelper.extractDriveFolderId(trimmedLink)
+
+        val validationError = when {
+            trimmedUrl.isNotEmpty() && !GoogleDriveHelper.isValidAppsScriptUrl(trimmedUrl) ->
+                "URL Apps Script phải bắt đầu bằng https://script.google.com/macros/s/..."
+            trimmedLink.isNotEmpty() && parsedFolderId == null ->
+                "Link thư mục Drive không hợp lệ (ví dụ: https://drive.google.com/drive/folders/...)."
+            else -> null
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                driveState = state.driveState.copy(
+                    appsScriptUrl = trimmedUrl,
+                    appsScriptSecret = trimmedSecret,
+                    pastedFolderLink = trimmedLink,
+                    errorMessage = validationError,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveAppsScriptConfig(trimmedUrl, trimmedSecret, trimmedLink)
+            if (validationError == null && trimmedUrl.isNotEmpty() && parsedFolderId != null) {
+                addLog(LogLevel.SUCCESS, "Đã lưu cấu hình Apps Script • Folder ID: ${parsedFolderId.take(12)}…")
+            }
+        }
+    }
+
+    fun applySharedFolderLink(rawLinkOrId: String) {
+        val folderId = GoogleDriveHelper.extractDriveFolderId(rawLinkOrId)
+        if (folderId == null) {
+            _uiState.update {
+                it.copy(
+                    driveState = it.driveState.copy(
+                        errorMessage = "Không nhận diện được ID thư mục từ link Google Drive đã dán.",
+                    ),
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(driveState = it.driveState.copy(isLoadingFolders = true, errorMessage = null))
+            }
+            val result = driveHelper.verifyFolderById(folderId)
+            result.fold(
+                onSuccess = { folder ->
+                    prefsRepo.saveSelectedDriveFolder(folder)
+                    _uiState.update { state ->
+                        state.copy(
+                            driveState = state.driveState.copy(
+                                selectedFolder = folder,
+                                pastedFolderLink = rawLinkOrId.trim(),
+                                isLoadingFolders = false,
+                                errorMessage = null,
+                            ),
+                        )
+                    }
+                    addLog(LogLevel.SUCCESS, "Đã gắn thư mục chia sẻ: ${folder.name} (${folder.id.take(10)}…)")
+                },
+                onFailure = { ex ->
+                    _uiState.update { state ->
+                        state.copy(
+                            driveState = state.driveState.copy(
+                                isLoadingFolders = false,
+                                errorMessage = ex.localizedMessage,
+                            ),
+                        )
+                    }
+                    addLog(LogLevel.ERROR, "Lỗi xác minh link thư mục: ${ex.localizedMessage}")
+                },
+            )
+        }
+    }
 
     fun signInGoogleDrive() {
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    driveState = it.driveState.copy(isSigningIn = true, errorMessage = null),
+                    driveState = it.driveState.copy(
+                        isSigningIn = true,
+                        errorMessage = null,
+                        isUnregisteredConsoleError = false,
+                    ),
                 )
             }
             when (val res = driveHelper.requestAuthorization()) {
@@ -361,6 +503,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             driveState = it.driveState.copy(
                                 isSigningIn = false,
                                 errorMessage = res.message,
+                                isUnregisteredConsoleError = res.isUnregisteredConsole,
                             ),
                         )
                     }
@@ -384,6 +527,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             driveState = it.driveState.copy(
                                 isSigningIn = false,
                                 errorMessage = res.message,
+                                isUnregisteredConsoleError = res.isUnregisteredConsole,
                             ),
                         )
                     }
@@ -410,6 +554,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isSigningIn = false,
                     email = email,
                     displayName = res.displayName,
+                    isUnregisteredConsoleError = false,
                     errorMessage = null,
                 ),
             )
@@ -430,6 +575,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         email = null,
                         displayName = null,
                         availableFolders = emptyList(),
+                        isUnregisteredConsoleError = false,
                         errorMessage = null,
                     ),
                 )

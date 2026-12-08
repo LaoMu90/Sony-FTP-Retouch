@@ -23,10 +23,12 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FaceRetouchingNatural
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Timer
@@ -52,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,7 +73,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.drive.GoogleDriveHelper
 import com.example.model.DriveAccountState
+import com.example.model.DriveUploadMode
 import com.example.model.FtpServerConfig
 import com.example.model.FtpServerState
 import com.example.model.NetworkStatus
@@ -422,12 +428,27 @@ private fun TelemetryTile(
 @Composable
 fun GoogleDriveCard(
     driveState: DriveAccountState,
+    onSelectMode: (DriveUploadMode) -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onOpenFolderPicker: () -> Unit,
+    onSaveAppsScriptConfig: (scriptUrl: String, folderLink: String, secret: String) -> Unit,
+    onOpenAppsScriptGuide: () -> Unit,
+    onCopySha1Info: (packageName: String, sha1: String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val isAppsScriptReady = driveState.uploadMode == DriveUploadMode.APPS_SCRIPT_BRIDGE &&
+        GoogleDriveHelper.isValidAppsScriptUrl(driveState.appsScriptUrl) &&
+        GoogleDriveHelper.extractDriveFolderId(driveState.pastedFolderLink) != null
+    val isReady = (driveState.uploadMode == DriveUploadMode.OAUTH_GOOGLE_SIGN_IN && driveState.isSignedIn) ||
+        isAppsScriptReady
+
+    var scriptUrlInput by remember(driveState.appsScriptUrl) { mutableStateOf(driveState.appsScriptUrl) }
+    var folderLinkInput by remember(driveState.pastedFolderLink) { mutableStateOf(driveState.pastedFolderLink) }
+    var secretInput by remember(driveState.appsScriptSecret) { mutableStateOf(driveState.appsScriptSecret) }
+
     StudioCard(
-        accentColor = if (driveState.isSignedIn) {
+        accentColor = if (isReady) {
             MaterialTheme.colorScheme.secondary
         } else {
             MaterialTheme.colorScheme.outlineVariant
@@ -436,16 +457,21 @@ fun GoogleDriveCard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SectionHeader(
-                icon = if (driveState.isSignedIn) Icons.Default.CloudDone else Icons.Default.CloudUpload,
+                icon = if (isReady) Icons.Default.CloudDone else Icons.Default.CloudUpload,
                 iconTint = MaterialTheme.colorScheme.secondary,
                 title = stringResource(R.string.drive_title),
-                subtitle = if (driveState.isSignedIn) {
-                    driveState.email ?: "Đã kết nối Drive REST v3"
-                } else {
-                    "Tự động tải ảnh lên & xóa file tạm an toàn"
+                subtitle = when {
+                    driveState.uploadMode == DriveUploadMode.APPS_SCRIPT_BRIDGE && isAppsScriptReady ->
+                        "Apps Script sẵn sàng • Không cần đăng nhập OAuth"
+                    driveState.uploadMode == DriveUploadMode.APPS_SCRIPT_BRIDGE ->
+                        "Dán link thư mục Drive + URL Apps Script Web App"
+                    driveState.isSignedIn ->
+                        driveState.email ?: "Đã kết nối Drive REST v3"
+                    else ->
+                        "Hỗ trợ Google Sign-In hoặc dán link qua Apps Script"
                 },
                 trailing = {
-                    if (driveState.isSignedIn) {
+                    if (driveState.uploadMode == DriveUploadMode.OAUTH_GOOGLE_SIGN_IN && driveState.isSignedIn) {
                         IconButton(
                             onClick = onSignOut,
                             modifier = Modifier.testTag("drive_sign_out_button"),
@@ -460,73 +486,260 @@ fun GoogleDriveCard(
                 },
             )
 
-            if (!driveState.isSignedIn) {
-                Button(
-                    onClick = onSignIn,
-                    enabled = !driveState.isSigningIn,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
+            // Mode selector: Google OAuth vs Apps Script Bridge (no SHA-1 Console setup required)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = driveState.uploadMode == DriveUploadMode.OAUTH_GOOGLE_SIGN_IN,
+                    onClick = { onSelectMode(DriveUploadMode.OAUTH_GOOGLE_SIGN_IN) },
+                    label = {
+                        Text(
+                            text = "Google Sign-In",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
                     ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("drive_sign_in_button"),
-                ) {
-                    if (driveState.isSigningIn) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSecondary,
+                        .weight(1f)
+                        .testTag("drive_mode_oauth_chip"),
+                )
+                FilterChip(
+                    selected = driveState.uploadMode == DriveUploadMode.APPS_SCRIPT_BRIDGE,
+                    onClick = { onSelectMode(DriveUploadMode.APPS_SCRIPT_BRIDGE) },
+                    label = {
+                        Text(
+                            text = "Apps Script (Dán link)",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Đang xác thực Google...")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.CloudUpload,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.drive_sign_in))
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("drive_mode_apps_script_chip"),
+                )
+            }
+
+            if (driveState.uploadMode == DriveUploadMode.OAUTH_GOOGLE_SIGN_IN) {
+                if (!driveState.isSignedIn) {
+                    Button(
+                        onClick = onSignIn,
+                        enabled = !driveState.isSigningIn,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("drive_sign_in_button"),
+                    ) {
+                        if (driveState.isSigningIn) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSecondary,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Đang xác thực Google...")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.CloudUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.drive_sign_in))
+                        }
+                    }
+
+                    if (driveState.isUnregisteredConsoleError) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = StatusWarningContainer,
+                            border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Khắc phục nhanh lỗi UNREGISTERED_ON_API_CONSOLE",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = StatusWarning,
+                                )
+                                Text(
+                                    text = "Package: ${context.packageName}\nSHA-1: ${driveState.appSigningSha1.ifBlank { "Đang đọc..." }}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onCopySha1Info(context.packageName, driveState.appSigningSha1)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("drive_copy_sha1_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Chép SHA-1", maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = { onSelectMode(DriveUploadMode.APPS_SCRIPT_BRIDGE) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("drive_switch_to_apps_script_button"),
+                                    ) {
+                                        Text("Dùng Apps Script", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "THƯ MỤC ĐÍCH",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = driveState.selectedFolder?.name
+                                        ?: stringResource(R.string.drive_no_folder),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenFolderPicker,
+                                modifier = Modifier.testTag("drive_change_folder_button"),
+                            ) {
+                                Text("Chọn / Dán link")
+                            }
+                        }
                     }
                 }
             } else {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                // Apps Script Web App Bridge Mode (Zero OAuth / Zero SHA-1 Console setup)
+                val parsedId = GoogleDriveHelper.extractDriveFolderId(folderLinkInput)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = folderLinkInput,
+                        onValueChange = { folderLinkInput = it },
+                        label = { Text("Link thư mục Google Drive (hoặc Folder ID)") },
+                        placeholder = { Text("https://drive.google.com/drive/folders/...") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                            )
+                        },
+                        supportingText = {
+                            if (parsedId != null) {
+                                Text(
+                                    text = "Đã nhận Folder ID: $parsedId",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = StatusSuccess,
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drive_apps_script_folder_input"),
+                    )
+
+                    OutlinedTextField(
+                        value = scriptUrlInput,
+                        onValueChange = { scriptUrlInput = it },
+                        label = { Text("URL Apps Script Web App") },
+                        placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drive_apps_script_url_input"),
+                    )
+
+                    OutlinedTextField(
+                        value = secretInput,
+                        onValueChange = { secretInput = it },
+                        label = { Text("Mã bảo mật Secret (tùy chọn)") },
+                        placeholder = { Text("Khớp với EXPECTED_SECRET trong script") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drive_apps_script_secret_input"),
+                    )
+
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "THƯ MỤC ĐÍCH",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = driveState.selectedFolder?.name
-                                    ?: stringResource(R.string.drive_no_folder),
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                         OutlinedButton(
-                            onClick = onOpenFolderPicker,
-                            modifier = Modifier.testTag("drive_change_folder_button"),
+                            onClick = onOpenAppsScriptGuide,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("drive_open_apps_script_guide_button"),
                         ) {
-                            Text(stringResource(R.string.drive_change_folder))
+                            Icon(
+                                imageVector = Icons.Default.Code,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Lấy mã Script", maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                onSaveAppsScriptConfig(scriptUrlInput, folderLinkInput, secretInput)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("drive_save_apps_script_button"),
+                        ) {
+                            Text("Lưu kết nối")
                         }
                     }
                 }

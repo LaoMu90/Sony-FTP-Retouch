@@ -80,6 +80,7 @@ fun MainScreen(
 
     var showFtpConfigDialog by remember { mutableStateOf(false) }
     var showDriveFolderDialog by remember { mutableStateOf(false) }
+    var showAppsScriptGuideDialog by remember { mutableStateOf(false) }
     var showA7IvGuideSheet by remember { mutableStateOf(false) }
 
     // Runtime notification permission launcher for Android 13+ Foreground Service
@@ -131,8 +132,13 @@ fun MainScreen(
         }
     }
 
-    val handleCopyCredentials: () -> Unit = {
+    val copyToClipboard: (label: String, text: String, toast: String) -> Unit = { label, text, toast ->
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        scope.launch { snackbarHostState.showSnackbar(toast) }
+    }
+
+    val handleCopyCredentials: () -> Unit = {
         val summary = buildString {
             appendLine("Sony A7 IV FTP Settings")
             appendLine("Host: ${uiState.networkStatus.ipAddress}")
@@ -140,10 +146,15 @@ fun MainScreen(
             appendLine("User: ${uiState.ftpConfig.username}")
             append("Pass: ${uiState.ftpConfig.password}")
         }
-        clipboard.setPrimaryClip(ClipData.newPlainText("Sony FTP Settings", summary))
-        scope.launch {
-            snackbarHostState.showSnackbar("Đã sao chép thông số FTP vào khay nhớ tạm")
-        }
+        copyToClipboard("Sony FTP Settings", summary, "Đã sao chép thông số FTP vào khay nhớ tạm")
+    }
+
+    val handleCopySha1Info: (String, String) -> Unit = { pkg, sha1 ->
+        copyToClipboard(
+            "Android OAuth SHA-1",
+            "Package: $pkg\nSHA-1: $sha1",
+            "Đã sao chép Package Name & SHA-1",
+        )
     }
 
     Scaffold(
@@ -191,12 +202,16 @@ fun MainScreen(
                         item {
                             GoogleDriveCard(
                                 driveState = uiState.driveState,
+                                onSelectMode = viewModel::setDriveUploadMode,
                                 onSignIn = viewModel::signInGoogleDrive,
                                 onSignOut = viewModel::signOutGoogleDrive,
                                 onOpenFolderPicker = {
                                     viewModel.refreshDriveFolders()
                                     showDriveFolderDialog = true
                                 },
+                                onSaveAppsScriptConfig = viewModel::saveAppsScriptConfig,
+                                onOpenAppsScriptGuide = { showAppsScriptGuideDialog = true },
+                                onCopySha1Info = handleCopySha1Info,
                             )
                         }
                     }
@@ -259,12 +274,16 @@ fun MainScreen(
                     item {
                         GoogleDriveCard(
                             driveState = uiState.driveState,
+                            onSelectMode = viewModel::setDriveUploadMode,
                             onSignIn = viewModel::signInGoogleDrive,
                             onSignOut = viewModel::signOutGoogleDrive,
                             onOpenFolderPicker = {
                                 viewModel.refreshDriveFolders()
                                 showDriveFolderDialog = true
                             },
+                            onSaveAppsScriptConfig = viewModel::saveAppsScriptConfig,
+                            onOpenAppsScriptGuide = { showAppsScriptGuideDialog = true },
+                            onCopySha1Info = handleCopySha1Info,
                         )
                     }
                     item {
@@ -311,6 +330,20 @@ fun MainScreen(
             onRefresh = viewModel::refreshDriveFolders,
             onSelectFolder = viewModel::selectDriveFolder,
             onCreateFolder = viewModel::createAndSelectDriveFolder,
+            onApplyFolderLink = viewModel::applySharedFolderLink,
+        )
+    }
+
+    if (showAppsScriptGuideDialog) {
+        AppsScriptGuideDialog(
+            onDismiss = { showAppsScriptGuideDialog = false },
+            onCopyCode = { code ->
+                copyToClipboard(
+                    "Google Apps Script",
+                    code,
+                    "Đã sao chép mã Apps Script — dán vào script.google.com",
+                )
+            },
         )
     }
 

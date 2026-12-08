@@ -23,12 +23,18 @@ data class RetouchSettings(
         }
 }
 
+enum class DriveUploadMode {
+    OAUTH_GOOGLE_SIGN_IN,
+    APPS_SCRIPT_BRIDGE,
+}
+
 data class DriveFolder(
     val id: String,
     val name: String,
 )
 
 data class DriveAccountState(
+    val uploadMode: DriveUploadMode = DriveUploadMode.OAUTH_GOOGLE_SIGN_IN,
     val isSignedIn: Boolean = false,
     val isSigningIn: Boolean = false,
     val email: String? = null,
@@ -36,6 +42,11 @@ data class DriveAccountState(
     val selectedFolder: DriveFolder? = null,
     val availableFolders: List<DriveFolder> = emptyList(),
     val isLoadingFolders: Boolean = false,
+    val appsScriptUrl: String = "",
+    val appsScriptSecret: String = "",
+    val pastedFolderLink: String = "",
+    val appSigningSha1: String = "",
+    val isUnregisteredConsoleError: Boolean = false,
     val errorMessage: String? = null,
 )
 

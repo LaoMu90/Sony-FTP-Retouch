@@ -22,8 +22,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.drive.GoogleDriveHelper
 import com.example.model.DriveAccountState
 import com.example.model.DriveFolder
 import com.example.model.FtpServerConfig
@@ -164,8 +167,10 @@ fun DriveFolderPickerDialog(
     onRefresh: () -> Unit,
     onSelectFolder: (DriveFolder) -> Unit,
     onCreateFolder: (String) -> Unit,
+    onApplyFolderLink: (String) -> Unit,
 ) {
     var newFolderName by remember { mutableStateOf("") }
+    var sharedLinkInput by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -177,7 +182,7 @@ fun DriveFolderPickerDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Chọn thư mục Google Drive",
+                    text = "Chọn hoặc dán link thư mục",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 IconButton(
@@ -192,7 +197,40 @@ fun DriveFolderPickerDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Dán link thư mục được chia sẻ quyền Editor
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = sharedLinkInput,
+                        onValueChange = { sharedLinkInput = it },
+                        placeholder = { Text("Dán link thư mục Drive chia sẻ...") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("drive_paste_folder_link_input"),
+                    )
+                    Button(
+                        onClick = {
+                            if (sharedLinkInput.isNotBlank()) {
+                                onApplyFolderLink(sharedLinkInput.trim())
+                                onDismiss()
+                            }
+                        },
+                        enabled = GoogleDriveHelper.extractDriveFolderId(sharedLinkInput) != null && !driveState.isLoadingFolders,
+                        modifier = Modifier.testTag("drive_apply_folder_link_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Link,
+                            contentDescription = "Áp dụng link thư mục",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                // Tạo thư mục mới
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -200,7 +238,7 @@ fun DriveFolderPickerDialog(
                     OutlinedTextField(
                         value = newFolderName,
                         onValueChange = { newFolderName = it },
-                        placeholder = { Text("Tạo thư mục mới...") },
+                        placeholder = { Text("Hoặc tạo thư mục mới...") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -313,6 +351,75 @@ fun DriveFolderPickerDialog(
         },
         confirmButton = {
             OutlinedButton(onClick = onDismiss) {
+                Text("Đóng")
+            }
+        },
+    )
+}
+
+@Composable
+fun AppsScriptGuideDialog(
+    onDismiss: () -> Unit,
+    onCopyCode: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+            Text(
+                text = "Cài Apps Script (1 phút, không cần SHA-1)",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "1. Mở script.google.com bằng tài khoản Google có quyền Editor trên thư mục Drive.\n" +
+                        "2. Tạo dự án mới → dán đoạn mã bên dưới vào file Code.gs.\n" +
+                        "3. Nhấn Deploy → New deployment → Web app → Execute as: Me → Who has access: Anyone → Deploy → sao chép URL Web App dán lại vào ứng dụng.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = GoogleDriveHelper.APPS_SCRIPT_TEMPLATE_CODE,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onCopyCode(GoogleDriveHelper.APPS_SCRIPT_TEMPLATE_CODE)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("apps_script_copy_code_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Sao chép mã Script")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
                 Text("Đóng")
             }
         },

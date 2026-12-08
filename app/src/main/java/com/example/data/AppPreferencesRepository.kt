@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.DriveFolder
+import com.example.model.DriveUploadMode
 import com.example.model.FtpServerConfig
 import com.example.model.RetouchSettings
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,10 @@ data class PersistedAppSettings(
     val retouchSettings: RetouchSettings = RetouchSettings(),
     val selectedDriveFolder: DriveFolder? = null,
     val lastSignedInEmail: String? = null,
+    val driveUploadMode: DriveUploadMode = DriveUploadMode.OAUTH_GOOGLE_SIGN_IN,
+    val appsScriptUrl: String = "",
+    val appsScriptSecret: String = "",
+    val pastedFolderLink: String = "",
 )
 
 class AppPreferencesRepository(private val context: Context) {
@@ -38,6 +43,10 @@ class AppPreferencesRepository(private val context: Context) {
         val DRIVE_FOLDER_ID = stringPreferencesKey("drive_folder_id")
         val DRIVE_FOLDER_NAME = stringPreferencesKey("drive_folder_name")
         val DRIVE_EMAIL = stringPreferencesKey("drive_email")
+        val DRIVE_UPLOAD_MODE = stringPreferencesKey("drive_upload_mode")
+        val APPS_SCRIPT_URL = stringPreferencesKey("apps_script_url")
+        val APPS_SCRIPT_SECRET = stringPreferencesKey("apps_script_secret")
+        val PASTED_FOLDER_LINK = stringPreferencesKey("pasted_folder_link")
     }
 
     val settingsFlow: Flow<PersistedAppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -48,6 +57,10 @@ class AppPreferencesRepository(private val context: Context) {
         } else {
             null
         }
+        val mode = runCatching {
+            prefs[Keys.DRIVE_UPLOAD_MODE]?.let { DriveUploadMode.valueOf(it) }
+        }.getOrNull() ?: DriveUploadMode.OAUTH_GOOGLE_SIGN_IN
+
         PersistedAppSettings(
             ftpConfig = FtpServerConfig(
                 port = (prefs[Keys.FTP_PORT] ?: 2121).coerceIn(1024, 65535),
@@ -62,6 +75,10 @@ class AppPreferencesRepository(private val context: Context) {
             ),
             selectedDriveFolder = folder,
             lastSignedInEmail = prefs[Keys.DRIVE_EMAIL],
+            driveUploadMode = mode,
+            appsScriptUrl = prefs[Keys.APPS_SCRIPT_URL].orEmpty(),
+            appsScriptSecret = prefs[Keys.APPS_SCRIPT_SECRET].orEmpty(),
+            pastedFolderLink = prefs[Keys.PASTED_FOLDER_LINK].orEmpty(),
         )
     }
 
@@ -101,6 +118,20 @@ class AppPreferencesRepository(private val context: Context) {
             } else {
                 prefs[Keys.DRIVE_EMAIL] = email
             }
+        }
+    }
+
+    suspend fun saveDriveUploadMode(mode: DriveUploadMode) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.DRIVE_UPLOAD_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveAppsScriptConfig(url: String, secret: String, folderLink: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.APPS_SCRIPT_URL] = url.trim()
+            prefs[Keys.APPS_SCRIPT_SECRET] = secret.trim()
+            prefs[Keys.PASTED_FOLDER_LINK] = folderLink.trim()
         }
     }
 }
